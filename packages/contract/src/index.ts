@@ -161,3 +161,23 @@ export interface WorkplaceInput {
   lng: number;
   radiusM: number;
 }
+
+/** Staff cambia el horario de un turno suyo, en el mismo día. Si end <= start, cruza medianoche. */
+export interface ChangeShiftInput {
+  startMin: number;
+  endMin: number;
+}
+
+/** Aviso para Admin: un turno que cambió la persona que lo tiene. */
+export interface ShiftChange {
+  id: string;
+  /** CHANGE: cambió el horario. PRESENT: declaró que asistió (old y new son el turno). */
+  kind: "CHANGE" | "PRESENT";
+  employeeId: string;
+  employeeName: string;
+  oldStart: number;
+  oldEnd: number;
+  newStart: number;
+  newEnd: number;
+  createdAt: number;
+}

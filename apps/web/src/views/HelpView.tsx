@@ -19,10 +19,10 @@ export function HelpView() {
 
       <nav className="actions" aria-label="Secciones del manual">
         <a className="chip jump" href="#empleado">
-          Empleados
+          Staff
         </a>
         <a className="chip jump" href="#dueno">
-          Dueño
+          Admin
         </a>
         <a className="chip jump" href="#glosario">
           Qué significa cada cosa
@@ -33,7 +33,7 @@ export function HelpView() {
       </nav>
 
       <section id="empleado" className="card help-section" aria-labelledby="h-empleado">
-        <h2 id="h-empleado">Para empleados</h2>
+        <h2 id="h-empleado">Para Staff</h2>
         <ol className="steps">
           <li>
             <div>
@@ -96,7 +96,7 @@ export function HelpView() {
       </section>
 
       <section id="dueno" className="card help-section" aria-labelledby="h-dueno">
-        <h2 id="h-dueno">Para el dueño</h2>
+        <h2 id="h-dueno">Para Admin</h2>
         <p className="muted">
           El panel tiene tres pestañas arriba: <strong>Horarios</strong>, <strong>Equipo</strong> y{" "}
           <strong>Local</strong>.

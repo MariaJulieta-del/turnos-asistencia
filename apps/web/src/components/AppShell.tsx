@@ -44,7 +44,7 @@ function DemoNav() {
   const current = others.find((e) => pathname === `/e/${e.id}`);
   const items = [
     { to: "/", label: "Inicio", icon: Home, end: true },
-    { to: "/dueno", label: "Dueño", icon: CalendarDays },
+    { to: "/dueno", label: "Admin", icon: CalendarDays },
     { to: `/e/${DEMO_MAIN_EMPLOYEE.id}`, label: DEMO_MAIN_EMPLOYEE.name, icon: Smartphone },
   ];
   return (

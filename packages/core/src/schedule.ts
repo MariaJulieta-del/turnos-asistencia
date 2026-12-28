@@ -64,3 +64,25 @@ export function shiftInstants(
   const endOffset = endMin <= startMin ? endMin + 1440 : endMin;
   return { start: midnight + startMin * MS_MIN, end: midnight + endOffset * MS_MIN };
 }
+
+/** true si el tramo pisa a alguno de los otros (tocarse en un extremo no cuenta). */
+export function overlapsAny(
+  candidate: { start: number; end: number },
+  others: readonly { start: number; end: number }[],
+): boolean {
+  return others.some((o) => candidate.start < o.end && o.start < candidate.end);
+}
+
+/** Ids de las marcas que genera un "Presente": fijos por turno, así no se puede declarar dos veces. */
+export function presenceIds(shiftId: string): { in: string; out: string } {
+  return { in: `presente-${shiftId}-in`, out: `presente-${shiftId}-out` };
+}
+
+/** Se declara presente solo un turno ya terminado y sin marcas propias en ese horario: no se duplican horas. */
+export function canDeclarePresence(
+  shift: { start: number; end: number },
+  punchTimes: readonly number[],
+  now: number,
+): boolean {
+  return shift.end <= now && !punchTimes.some((t) => t >= shift.start && t <= shift.end);
+}

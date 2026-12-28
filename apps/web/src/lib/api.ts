@@ -1,5 +1,6 @@
 import type {
   EmployeeSnapshot,
+  ChangeShiftInput,
   MonthSchedule,
   NewShiftsInput,
   PublishInput,
@@ -7,6 +8,7 @@ import type {
   PunchAck,
   PunchInput,
   ScheduledShift,
+  ShiftChange,
   Snapshot,
   Workplace,
   WorkplaceInput,
@@ -100,4 +102,22 @@ export async function removeShift(token: string, id: string): Promise<"deleted" 
 export async function publishSchedule(token: string, input: PublishInput): Promise<PublishResult> {
   if (DEMO_MODE) return demoPublish(input);
   return request("/owner/schedule/publish", token, { method: "POST", body: JSON.stringify(input) });
+}
+
+// ---------- Cambios de horario (solo versión real) ----------
+
+export async function changeShift(token: string, id: string, input: ChangeShiftInput): Promise<void> {
+  await request(`/me/shifts/${id}`, token, { method: "PATCH", body: JSON.stringify(input) });
+}
+
+export async function fetchShiftChanges(token: string): Promise<ShiftChange[]> {
+  return (await request<{ changes: ShiftChange[] }>("/owner/changes", token)).changes;
+}
+
+export async function markShiftChangesSeen(token: string, ids: string[]): Promise<void> {
+  await request("/owner/changes/seen", token, { method: "POST", body: JSON.stringify({ ids }) });
+}
+
+export async function declarePresence(token: string, shiftId: string): Promise<void> {
+  await request(`/me/shifts/${shiftId}/presence`, token, { method: "POST" });
 }

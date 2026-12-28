@@ -1,6 +1,7 @@
 import type {
   DayOff,
   Employee,
+  ShiftChange,
   PunchGeo,
   PunchRecord,
   ScheduledShift,
@@ -77,4 +78,15 @@ export interface Store {
   removeShift(businessId: string, id: string): Promise<"deleted" | "cancelled" | "not_found">;
   /** Publica los borradores del rango. Devuelve cuántos. */
   publishShifts(businessId: string, range: Range): Promise<number>;
+
+  // ---------- Cambios de horario ----------
+  /** Turno publicado de esa persona, o null. */
+  findOwnShift(userId: string, shiftId: string): Promise<PlannedShift | null>;
+  /** Mueve el turno y deja el aviso para Admin (las dos cosas o ninguna). */
+  changeShift(before: PlannedShift, start: number, end: number, at: number): Promise<void>;
+  /** Guarda entrada y salida del turno como marcas manuales y deja el aviso. false si ya estaba declarado. */
+  declarePresence(shift: PlannedShift, at: number): Promise<boolean>;
+  /** Cambios que Admin todavía no vio, del más viejo al más nuevo. */
+  listShiftChanges(businessId: string): Promise<ShiftChange[]>;
+  markShiftChangesSeen(businessId: string, ids: string[], at: number): Promise<void>;
 }

@@ -1,3 +1,4 @@
+import { canDeclarePresence, overlapsAny } from "../src/schedule";
 import { describe, expect, it } from "vitest";
 import {
   compareToSchedule,
@@ -166,5 +167,29 @@ describe("compareToSchedule", () => {
   it("no usa el intervalo de otro empleado", () => {
     const [r] = compareToSchedule([shift], [iv(at("2026-03-02", "09:00"), at("2026-03-02", "17:00"), "e2")]);
     expect(r!.status).toBe("ABSENT");
+  });
+});
+
+describe("overlapsAny", () => {
+  const others = [{ start: 100, end: 200 }];
+
+  it("detecta que se pisan", () => {
+    expect(overlapsAny({ start: 150, end: 250 }, others)).toBe(true);
+    expect(overlapsAny({ start: 50, end: 300 }, others)).toBe(true);
+  });
+
+  it("tocarse en un extremo no es pisarse", () => {
+    expect(overlapsAny({ start: 200, end: 300 }, others)).toBe(false);
+    expect(overlapsAny({ start: 0, end: 100 }, others)).toBe(false);
+  });
+});
+
+describe("canDeclarePresence", () => {
+  const shift = { start: 100, end: 200 };
+
+  it("solo turnos terminados y sin marcas", () => {
+    expect(canDeclarePresence(shift, [], 300)).toBe(true);
+    expect(canDeclarePresence(shift, [], 150)).toBe(false);
+    expect(canDeclarePresence(shift, [120], 300)).toBe(false);
   });
 });

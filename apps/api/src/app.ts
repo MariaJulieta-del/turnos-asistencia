@@ -2,6 +2,7 @@ import cors from "@fastify/cors";
 import Fastify, { type FastifyInstance } from "fastify";
 import type {
   BusinessRules,
+  ChangeShiftInput,
   EmployeeSnapshot,
   MonthSchedule,
   NewShiftsInput,
@@ -11,11 +12,12 @@ import type {
   PunchGeo,
   PunchInput,
   ScheduledShift,
+  ShiftChange,
   Snapshot,
   Workplace,
   WorkplaceInput,
 } from "@turnos/contract";
-import { addDays, checkGeofence, monthGridDates, shiftInstants } from "@turnos/core";
+import { addDays, canDeclarePresence, checkGeofence, localDateKey, monthGridDates, overlapsAny, presenceIds, shiftInstants } from "@turnos/core";
 import { requireRole } from "./auth";
 import { currentMonth, monthRange, tzOffsetMinutes } from "./period";
 import type { AuthUser, BusinessRow, Range, Store } from "./store";
@@ -83,6 +85,20 @@ const shiftsBody = {
   },
 } as const;
 
+const changeShiftBody = {
+  type: "object",
+  required: ["startMin", "endMin"],
+  additionalProperties: false,
+  properties: { startMin: minuteOfDay, endMin: minuteOfDay },
+} as const;
+
+const seenBody = {
+  type: "object",
+  required: ["ids"],
+  additionalProperties: false,
+  properties: { ids: { type: "array", minItems: 1, maxItems: 100, items: { type: "string", minLength: 1 } } },
+} as const;
+
 const workplaceBody = {
   type: "object",
   required: ["name", "lat", "lng", "radiusM"],
@@ -110,7 +126,7 @@ const publishBody = {
 export function buildApp({ store, webOrigin = "http://localhost:5173", now = Date.now, logger = false }: AppOptions) {
   // removeAdditional: false -> un campo desconocido es 400, no se descarta en silencio.
   const app: FastifyInstance = Fastify({ logger, ajv: { customOptions: { removeAdditional: false } } });
-  app.register(cors, { origin: webOrigin, methods: ["GET", "POST", "PUT", "DELETE"] });
+  app.register(cors, { origin: webOrigin, methods: ["GET", "POST", "PUT", "PATCH", "DELETE"] });
   app.decorateRequest("user", null);
 
   const anyUser = requireRole(store, ["OWNER", "MANAGER", "EMPLOYEE"]);
@@ -290,6 +306,65 @@ export function buildApp({ store, webOrigin = "http://localhost:5173", now = Dat
       const { business, offset } = await businessOf(req.user!);
       if (req.body.to < req.body.from) return reply.code(400).send({ error: "El rango de fechas está invertido" });
       return { published: await store.publishShifts(business.id, datesRange(req.body.from, req.body.to, offset)) };
+    },
+  );
+
+  // ---------- Cambios de horario ----------
+
+  /** Staff mueve un turno suyo (de hoy en adelante) sin cambiar el día. Admin recibe el aviso. */
+  app.patch<{ Params: { id: string }; Body: ChangeShiftInput }>(
+    "/me/shifts/:id",
+    { schema: { body: changeShiftBody }, preHandler: anyUser },
+    async (req, reply) => {
+      const user = req.user!;
+      const { business, offset } = await businessOf(user);
+      const shift = await store.findOwnShift(user.id, req.params.id);
+      if (!shift) return reply.code(404).send({ error: "Turno inexistente" });
+      const date = localDateKey(shift.start, offset);
+      if (date < localDateKey(now(), offset)) {
+        return reply.code(400).send({ error: "No se puede cambiar un turno que ya pasó" });
+      }
+      const { startMin, endMin } = req.body;
+      if (startMin === endMin) return reply.code(400).send({ error: "La salida tiene que ser distinta de la entrada" });
+      const next = shiftInstants(date, startMin, endMin, offset);
+      if (next.start === shift.start && next.end === shift.end) return { status: "unchanged" };
+      const around = await store.listShifts(business.id, datesRange(addDays(date, -1), addDays(date, 1), offset));
+      if (overlapsAny(next, around.filter((s) => s.employeeId === user.id && s.id !== shift.id))) {
+        return reply.code(400).send({ error: "Ese horario se pisa con otro turno tuyo" });
+      }
+      const marks = await store.listPunches(business.id, { from: shift.start, to: shift.end + 1 }, user.id);
+      if (marks.some((p) => p.id === presenceIds(shift.id).in)) {
+        return reply.code(400).send({ error: "Ese turno ya está marcado como presente" });
+      }
+      await store.changeShift(shift, next.start, next.end, now());
+      return { status: "changed" };
+    },
+  );
+
+  /** "Presente": Staff declara que cumplió un turno terminado. Quedan las marcas como manuales. */
+  app.post<{ Params: { id: string } }>("/me/shifts/:id/presence", { preHandler: anyUser }, async (req, reply) => {
+    const user = req.user!;
+    const shift = await store.findOwnShift(user.id, req.params.id);
+    if (!shift) return reply.code(404).send({ error: "Turno inexistente" });
+    const marks = await store.listPunches(user.businessId, { from: shift.start, to: shift.end + 1 }, user.id);
+    if (marks.some((p) => p.id === presenceIds(shift.id).in)) return { status: "duplicate" };
+    if (!canDeclarePresence(shift, marks.map((p) => p.at), now())) {
+      return reply.code(400).send({ error: "Solo un turno terminado y sin marcas" });
+    }
+    const created = await store.declarePresence(shift, now());
+    return { status: created ? "created" : "duplicate" };
+  });
+
+  app.get("/owner/changes", { preHandler: managers }, async (req): Promise<{ changes: ShiftChange[] }> => {
+    return { changes: await store.listShiftChanges(req.user!.businessId) };
+  });
+
+  app.post<{ Body: { ids: string[] } }>(
+    "/owner/changes/seen",
+    { schema: { body: seenBody }, preHandler: managers },
+    async (req) => {
+      await store.markShiftChangesSeen(req.user!.businessId, req.body.ids, now());
+      return { ok: true };
     },
   );
 

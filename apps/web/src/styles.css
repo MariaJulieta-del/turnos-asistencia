@@ -2059,3 +2059,14 @@ a {
     animation: none !important;
   }
 }
+
+/* Toda la tarjeta del inicio funciona como el botón "Entrar". */
+.role-cards .card:has(.card-link) {
+  position: relative;
+  cursor: pointer;
+}
+.card-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}

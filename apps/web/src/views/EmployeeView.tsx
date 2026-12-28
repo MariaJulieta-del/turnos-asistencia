@@ -7,13 +7,14 @@ import { AppShell } from "../components/AppShell";
 import { DayDetail } from "../components/DayDetail";
 import { FirstVisitTip } from "../components/FirstVisitTip";
 import { Modal } from "../components/Modal";
+import { ChangeShiftForm } from "../components/ChangeShiftForm";
 import { ScheduleTimeline } from "../components/ScheduleTimeline";
 import { dayStatus, type DayStatus } from "../lib/dayStatus";
 import { useNow } from "../lib/useNow";
 import { MonthCalendar } from "../components/MonthCalendar";
 import { TimesheetView } from "../components/TimesheetView";
 import { buildCalendar, colorIndex } from "../lib/calendar";
-import { DEMO_MODE, fetchEmployeeSnapshot, sendPunch, type EmployeeSnapshot } from "../lib/api";
+import { DEMO_MODE, changeShift, declarePresence, fetchEmployeeSnapshot, sendPunch, type EmployeeSnapshot } from "../lib/api";
 import {
   formatDateKey,
   formatDistance,
@@ -25,8 +26,10 @@ import {
 } from "../lib/format";
 import { POSITION_ERROR_TEXT, currentPosition, getConsent, setConsent, type GeoConsent } from "../lib/geo";
 import { punchQueue } from "../lib/localQueue";
+import { saveLink } from "../lib/savedLink";
 import { newPunch } from "../lib/punchQueue";
 import { buildTimesheet, lastPunch, nextPunchType } from "../lib/timesheet";
+import { canDeclarePresence, presenceIds } from "@turnos/core";
 
 const HELP = "/ayuda#empleado";
 
@@ -44,6 +47,8 @@ export function EmployeeView() {
   /** Marca esperando que el empleado elija si comparte la ubicación (primera vez), o "settings" para cambiarlo. */
   const [consentFor, setConsentFor] = useState<Punch | "settings" | null>(null);
   const hasData = useRef(false);
+  /** Turno que se está cambiando. */
+  const [editing, setEditing] = useState<EmployeeSnapshot["planned"][number] | null>(null);
   // Se actualiza sola: el horario de hoy muestra en vivo cuánto falta para entrar o salir.
   const now = useNow();
 
@@ -56,6 +61,7 @@ export function EmployeeView() {
     try {
       setData(await fetchEmployeeSnapshot(token));
       hasData.current = true;
+      saveLink("staff", token);
     } catch (e) {
       // Sin señal se sigue mostrando lo último que se cargó.
       if (!hasData.current) setError((e as Error).message);
@@ -186,6 +192,38 @@ export function EmployeeView() {
         ? `las ${formatTime(last.at, tz)}`
         : "";
 
+  const punchTimes = punches.filter((p) => p.employeeId === me.id).map((p) => p.at);
+  const isPresent = (id: string) => punches.some((p) => p.id === presenceIds(id).in);
+  async function present(shifts: typeof mine) {
+    try {
+      for (const s of shifts) await declarePresence(token, s.id);
+      setFeedback("Presente guardado. Admin recibe el aviso.");
+    } catch (e) {
+      setFeedback((e as Error).message);
+    }
+    await sync();
+  }
+  const changeButtons = (all: typeof mine) => {
+    const pendingPresence = all.filter((s) => canDeclarePresence(s, punchTimes, now));
+    const shifts = all.filter((s) => !isPresent(s.id));
+    return !DEMO_MODE && all.length > 0 ? (
+      <>
+        {pendingPresence.length > 0 && (
+          <button type="button" className="btn primary" onClick={() => present(pendingPresence)}>
+            Presente
+          </button>
+        )}
+        {all.some((s) => isPresent(s.id)) && <span className="badge ok">Presente</span>}
+        {(selectedDay >= today ? shifts : []).map((s) => (
+          <button key={s.id} type="button" className="btn" onClick={() => setEditing(s)}>
+            Cambiar horario {shifts.length > 1 ? formatFromTo(s.start, s.end, tz) : ""}
+          </button>
+        ))}
+      </>
+    ) : undefined;
+  };
+  const selectedShifts = mine.filter((s) => localDateKey(s.start, tz) === selectedDay);
+
   return (
     <AppShell helpHref={HELP}>
       <header className="page-head">
@@ -217,6 +255,7 @@ export function EmployeeView() {
             <h3 className="body-title">Tu horario de hoy</h3>
             <NowBanner status={dayStatus(todayShifts, now)} tz={tz} />
             <ScheduleTimeline shifts={todayShifts} tz={tz} now={now} />
+            <div className="actions">{changeButtons(todayShifts)}</div>
           </div>
         ) : (
           <p className="muted">{offToday ? "Hoy tenés franco." : "Hoy no tenés turno asignado."}</p>
@@ -258,6 +297,22 @@ export function EmployeeView() {
           </p>
         )}
       </section>
+
+      {editing && (
+        <Modal title="Cambiar horario" onClose={() => setEditing(null)}>
+          <ChangeShiftForm
+            shift={editing}
+            tz={tz}
+            onCancel={() => setEditing(null)}
+            onSave={async (input) => {
+              await changeShift(token, editing.id, input);
+              setEditing(null);
+              setFeedback("Horario cambiado. Admin recibe el aviso.");
+              await sync();
+            }}
+          />
+        </Modal>
+      )}
 
       {consentFor && (
         <Modal title="Ubicación al fichar" onClose={() => setConsentFor(null)}>
@@ -342,6 +397,7 @@ export function EmployeeView() {
           employees={employeeMap}
           colors={colors}
           audience="employee"
+          actions={changeButtons(selectedShifts)}
           onPrev={gridIndex > 0 ? () => setSelected(gridDates[gridIndex - 1]!) : undefined}
           onNext={gridIndex < gridDates.length - 1 ? () => setSelected(gridDates[gridIndex + 1]!) : undefined}
           emptyText={selectedDay < today ? "No trabajaste ni tenías turno este día." : "Día libre."}

@@ -284,3 +284,61 @@ describe("ubicación al fichar", () => {
     expect(got.json().workplace).toMatchObject(body);
   });
 });
+
+describe("cambio de horario", () => {
+  async function scenario() {
+    const s = setup();
+    const call = (method: "GET" | "PATCH" | "POST", url: string, token: string, payload?: object) =>
+      s.app.inject({ method, url, payload, headers: { authorization: `Bearer ${token}` } });
+    const created = await call("POST", "/owner/shifts", "dueno", {
+      employeeId: "e1",
+      dates: ["2026-11-10"],
+      segments: [{ startMin: 540, endMin: 1020 }],
+    });
+    await call("POST", "/owner/schedule/publish", "dueno", { from: "2026-11-10", to: "2026-11-10" });
+    return { ...s, call, id: created.json<ScheduledShift[]>()[0]!.id };
+  }
+
+  it("mueve el turno propio y deja un aviso hasta que Admin lo ve", async () => {
+    const { call, id } = await scenario();
+    expect((await call("PATCH", `/me/shifts/${id}`, "ana", { startMin: 600, endMin: 1080 })).statusCode).toBe(200);
+    const list = (await call("GET", "/owner/changes", "dueno")).json();
+    expect(list.changes).toHaveLength(1);
+    expect(list.changes[0].newStart - list.changes[0].oldStart).toBe(3_600_000);
+    await call("POST", "/owner/changes/seen", "dueno", { ids: [list.changes[0].id] });
+    expect((await call("GET", "/owner/changes", "dueno")).json().changes).toHaveLength(0);
+  });
+
+  it("no deja cambiar el turno de otra persona ni ver los avisos", async () => {
+    const { call, id } = await scenario();
+    expect((await call("PATCH", `/me/shifts/${id}`, "bruno", { startMin: 600, endMin: 1080 })).statusCode).toBe(404);
+    expect((await call("GET", "/owner/changes", "ana")).statusCode).toBe(403);
+  });
+
+  it("rechaza entrada igual a salida", async () => {
+    const { call, id } = await scenario();
+    expect((await call("PATCH", `/me/shifts/${id}`, "ana", { startMin: 600, endMin: 600 })).statusCode).toBe(400);
+  });
+});
+
+describe("presente", () => {
+  it("suma las marcas una sola vez y avisa a Admin", async () => {
+    const { app, store } = setup();
+    const call = (method: "GET" | "POST", url: string, token: string, payload?: object) =>
+      app.inject({ method, url, payload, headers: { authorization: `Bearer ${token}` } });
+    const created = await call("POST", "/owner/shifts", "dueno", {
+      employeeId: "e1",
+      dates: ["2026-10-20"],
+      segments: [{ startMin: 1200, endMin: 1260 }],
+    });
+    const id = created.json<ScheduledShift[]>()[0]!.id;
+    await call("POST", "/owner/schedule/publish", "dueno", { from: "2026-10-20", to: "2026-10-20" });
+    const before = store.data.punches.length;
+    expect((await call("POST", `/me/shifts/${id}/presence`, "ana")).json().status).toBe("created");
+    expect((await call("POST", `/me/shifts/${id}/presence`, "ana")).json().status).toBe("duplicate");
+    expect(store.data.punches.length).toBe(before + 2);
+    const list = (await call("GET", "/owner/changes", "dueno")).json().changes;
+    expect(list).toHaveLength(1);
+    expect(list[0].kind).toBe("PRESENT");
+  });
+});

@@ -1,3 +1,7 @@
+import { useCallback, useEffect, useState } from "react";
+import { DEMO_MODE } from "../lib/api";
+import { ShiftChangeNotices } from "./owner/ShiftChangeNotices";
+import { saveLink } from "../lib/savedLink";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { CalendarDays, MapPin, Users } from "lucide-react";
 import { AppShell } from "../components/AppShell";
@@ -19,6 +23,12 @@ export function OwnerView() {
   // "horas" era el nombre anterior de Equipo: se acepta para no romper enlaces guardados.
   const tab = vista === "equipo" || vista === "horas" ? "equipo" : vista === "local" ? "local" : "horarios";
   const base = token ? `/dueno/${token}` : "/dueno";
+  // Cambia cuando llega un aviso, para volver a pedir el calendario.
+  const [version, setVersion] = useState(0);
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
+  useEffect(() => {
+    if (token) saveLink("admin", token);
+  }, [token]);
 
   return (
     <AppShell helpHref={HELP}>
@@ -36,6 +46,8 @@ export function OwnerView() {
           Local
         </Link>
       </nav>
+
+      {!DEMO_MODE && <ShiftChangeNotices token={token} onNew={reload} />}
 
       <FirstVisitTip id="dueno" title="¿Primera vez? Así se usa el panel" helpHref={HELP}>
         <ol className="tip-list">
@@ -55,7 +67,7 @@ export function OwnerView() {
         </ol>
       </FirstVisitTip>
 
-      {tab === "horarios" && <OwnerSchedule token={token} />}
+      {tab === "horarios" && <OwnerSchedule key={version} token={token} />}
       {tab === "equipo" && <OwnerTeam token={token} base={base} />}
       {tab === "local" && <OwnerWorkplace token={token} />}
     </AppShell>

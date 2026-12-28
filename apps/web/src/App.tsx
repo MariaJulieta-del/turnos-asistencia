@@ -3,17 +3,25 @@ import { BookOpen, CalendarDays, Smartphone } from "lucide-react";
 import { AppShell } from "./components/AppShell";
 import { DEMO_EMPLOYEES, DEMO_MAIN_EMPLOYEE } from "./demo";
 import { DEMO_MODE } from "./lib/api";
+import { savedLink } from "./lib/savedLink";
 import { EmployeeView } from "./views/EmployeeView";
 import { HelpView } from "./views/HelpView";
 import { OwnerView } from "./views/OwnerView";
 
+/** Solo en desarrollo local (.env.local): en una publicación nunca se incluyen enlaces en la app. */
+function devToken(value: string | undefined): string | null {
+  return import.meta.env.DEV && value ? value : null;
+}
+
 function Home() {
-  const ownerHref = DEMO_MODE ? "/dueno" : "/dueno/dueno";
+  const staff = DEMO_MODE ? null : (savedLink("staff") ?? devToken(import.meta.env.VITE_DEV_STAFF_TOKEN));
+  const admin = DEMO_MODE ? null : (savedLink("admin") ?? devToken(import.meta.env.VITE_DEV_ADMIN_TOKEN));
+  const ownerHref = "/dueno";
   return (
     <AppShell>
       <header className="page-head">
         <h1>Turnos y Asistencia</h1>
-        <p className="muted">Horarios, fichaje y horas trabajadas, a la vista del dueño y de cada empleado.</p>
+        <p className="muted">Horarios, fichaje y horas trabajadas, a la vista de Admin y de cada persona del Staff.</p>
       </header>
 
       {DEMO_MODE && (
@@ -28,10 +36,17 @@ function Home() {
           <span className="role-icon" aria-hidden="true">
             <Smartphone size={22} />
           </span>
-          <h2 id="role-emp">Soy empleado/a</h2>
+          <h2 id="role-emp">Staff</h2>
           <p className="muted">
-            Entrás con el enlace personal que te manda el dueño. Ahí marcás entrada y salida, ves tus turnos y tus horas.
+            Entrás con el enlace personal que te manda Admin. Ahí marcás entrada y salida, ves tus turnos y tus horas.
           </p>
+          {staff && (
+            <div className="actions">
+              <Link to={`/e/${staff}`} className="btn primary card-link">
+                Entrar
+              </Link>
+            </div>
+          )}
           {DEMO_MODE && (
             <div className="stack">
               <Link to={`/e/${DEMO_MAIN_EMPLOYEE.id}`} className="btn primary">
@@ -54,8 +69,15 @@ function Home() {
           <span className="role-icon" aria-hidden="true">
             <CalendarDays size={22} />
           </span>
-          <h2 id="role-owner">Soy el dueño</h2>
+          <h2 id="role-owner">Admin</h2>
           <p className="muted">Armás los horarios de la semana, los publicás y ves las horas de todo el equipo.</p>
+          {admin && (
+            <div className="actions">
+              <Link to={`/dueno/${admin}`} className="btn primary card-link">
+                Entrar
+              </Link>
+            </div>
+          )}
           {DEMO_MODE && (
             <div className="actions">
               <Link to={ownerHref} className="btn">

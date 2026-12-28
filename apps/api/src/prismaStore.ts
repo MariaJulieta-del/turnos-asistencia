@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { presenceIds } from "@turnos/core";
 import type { InsertResult, Store } from "./store";
 
 /** Store sobre packages/db (Prisma + PostgreSQL). */
@@ -200,6 +201,83 @@ export function prismaStore(db: PrismaClient): Store {
         data: { status: "PUBLISHED" },
       });
       return r.count;
+    },
+
+    async findOwnShift(userId, shiftId) {
+      const s = await db.shift.findFirst({
+        where: { id: shiftId, userId, status: "PUBLISHED" },
+        select: { id: true, userId: true, startsAt: true, endsAt: true },
+      });
+      return s && { id: s.id, employeeId: s.userId, start: s.startsAt.getTime(), end: s.endsAt.getTime() };
+    },
+
+    async changeShift(before, start, end, at) {
+      await db.$transaction([
+        db.shift.update({ where: { id: before.id }, data: { startsAt: new Date(start), endsAt: new Date(end) } }),
+        db.shiftChange.create({
+          data: {
+            shiftId: before.id,
+            oldStartsAt: new Date(before.start),
+            oldEndsAt: new Date(before.end),
+            newStartsAt: new Date(start),
+            newEndsAt: new Date(end),
+            createdAt: new Date(at),
+          },
+        }),
+      ]);
+    },
+
+    async declarePresence(shift, at) {
+      const ids = presenceIds(shift.id);
+      const base = { userId: shift.employeeId, source: "MANUAL" as const, receivedAt: new Date(at) };
+      const times = { oldStartsAt: new Date(shift.start), oldEndsAt: new Date(shift.end) };
+      try {
+        await db.$transaction([
+          db.punch.create({ data: { ...base, clientEventId: ids.in, type: "IN", at: times.oldStartsAt } }),
+          db.punch.create({ data: { ...base, clientEventId: ids.out, type: "OUT", at: times.oldEndsAt } }),
+          db.shiftChange.create({
+            data: {
+              shiftId: shift.id,
+              kind: "PRESENT",
+              ...times,
+              newStartsAt: times.oldStartsAt,
+              newEndsAt: times.oldEndsAt,
+              createdAt: new Date(at),
+            },
+          }),
+        ]);
+        return true;
+      } catch (e) {
+        // P2002: las marcas de ese turno ya existen (doble toque o reintento).
+        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") return false;
+        throw e;
+      }
+    },
+
+    async listShiftChanges(businessId) {
+      const rows = await db.shiftChange.findMany({
+        where: { seenAt: null, shift: { user: { businessId } } },
+        include: { shift: { select: { userId: true, user: { select: { name: true } } } } },
+        orderBy: { createdAt: "asc" },
+      });
+      return rows.map((r) => ({
+        id: r.id,
+        kind: r.kind,
+        employeeId: r.shift.userId,
+        employeeName: r.shift.user.name,
+        oldStart: r.oldStartsAt.getTime(),
+        oldEnd: r.oldEndsAt.getTime(),
+        newStart: r.newStartsAt.getTime(),
+        newEnd: r.newEndsAt.getTime(),
+        createdAt: r.createdAt.getTime(),
+      }));
+    },
+
+    async markShiftChangesSeen(businessId, ids, at) {
+      await db.shiftChange.updateMany({
+        where: { id: { in: ids }, shift: { user: { businessId } } },
+        data: { seenAt: new Date(at) },
+      });
     },
   };
 }

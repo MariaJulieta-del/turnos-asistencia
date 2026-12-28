@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { DayOff, PunchGeo, ShiftTemplate, Workplace } from "@turnos/contract";
-import type { PlannedShift, Punch } from "@turnos/core";
+import type { DayOff, PunchGeo, ShiftChange, ShiftTemplate, Workplace } from "@turnos/contract";
+import { presenceIds, type PlannedShift, type Punch } from "@turnos/core";
 import type { AuthUser, BusinessRow, InsertResult, Range, Store } from "./store";
 
 export interface MemoryData {
@@ -12,6 +12,7 @@ export interface MemoryData {
   daysOff: DayOff[];
   shifts: (PlannedShift & { status: "DRAFT" | "PUBLISHED" | "CANCELLED" })[];
   punches: (Punch & { receivedAt: number; geo?: PunchGeo })[];
+  shiftChanges?: (ShiftChange & { seen: boolean })[];
 }
 
 /** Store en memoria para tests y para correr la API sin Postgres. No persiste nada. */
@@ -20,6 +21,8 @@ export function memoryStore(data: MemoryData): Store & { data: MemoryData } {
     new Set(data.users.filter((u) => u.businessId === businessId).map((u) => u.id));
   const inRange = (t: number, r: Range) => t >= r.from && t < r.to;
   const byStart = <T extends { start: number }>(a: T, b: T) => a.start - b.start;
+
+  const changes = (data.shiftChanges ??= []);
 
   return {
     data,
@@ -126,6 +129,54 @@ export function memoryStore(data: MemoryData): Store & { data: MemoryData } {
         }
       }
       return n;
+    },
+    async findOwnShift(userId, shiftId) {
+      const s = data.shifts.find((x) => x.id === shiftId && x.employeeId === userId && x.status === "PUBLISHED");
+      return s ? { id: s.id, employeeId: s.employeeId, start: s.start, end: s.end } : null;
+    },
+    async changeShift(before, start, end, at) {
+      const s = data.shifts.find((x) => x.id === before.id);
+      if (!s) return;
+      Object.assign(s, { start, end });
+      changes.push({
+        id: randomUUID(),
+        kind: "CHANGE",
+        employeeId: s.employeeId,
+        employeeName: data.users.find((u) => u.id === s.employeeId)?.name ?? "",
+        oldStart: before.start,
+        oldEnd: before.end,
+        newStart: start,
+        newEnd: end,
+        createdAt: at,
+        seen: false,
+      });
+    },
+    async declarePresence(shift, at) {
+      const ids = presenceIds(shift.id);
+      if (data.punches.some((p) => p.id === ids.in)) return false;
+      const base = { employeeId: shift.employeeId, receivedAt: at };
+      data.punches.push({ ...base, id: ids.in, type: "IN", at: shift.start }, { ...base, id: ids.out, type: "OUT", at: shift.end });
+      changes.push({
+        id: randomUUID(),
+        kind: "PRESENT",
+        employeeId: shift.employeeId,
+        employeeName: data.users.find((u) => u.id === shift.employeeId)?.name ?? "",
+        oldStart: shift.start,
+        oldEnd: shift.end,
+        newStart: shift.start,
+        newEnd: shift.end,
+        createdAt: at,
+        seen: false,
+      });
+      return true;
+    },
+    async listShiftChanges(businessId) {
+      const ids = userIds(businessId);
+      return changes.filter((c) => !c.seen && ids.has(c.employeeId)).map(({ seen: _seen, ...c }) => c);
+    },
+    async markShiftChangesSeen(businessId, ids) {
+      const users = userIds(businessId);
+      for (const c of changes) if (users.has(c.employeeId) && ids.includes(c.id)) c.seen = true;
     },
   };
 }

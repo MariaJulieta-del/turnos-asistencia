@@ -47,6 +47,11 @@ enum SwapStatus {
   CANCELLED
 }
 
+enum ShiftChangeKind {
+  CHANGE // cambió el horario
+  PRESENT // declaró que asistió
+}
+
 enum DayOffKind {
   FRANCO
   VACACIONES
@@ -127,6 +132,7 @@ model Shift {
   createdAt  DateTime    @default(now())
 
   swaps      ShiftSwap[]
+  changes    ShiftChange[]
 
   @@index([userId, startsAt])
 }
@@ -186,4 +192,20 @@ model Holiday {
   name       String
 
   @@unique([businessId, date])
+}
+
+// Cambio de horario hecho por la persona del turno. Admin lo ve como aviso hasta marcarlo visto.
+model ShiftChange {
+  id          String    @id @default(cuid())
+  kind        ShiftChangeKind @default(CHANGE)
+  shiftId     String
+  shift       Shift     @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  oldStartsAt DateTime
+  oldEndsAt   DateTime
+  newStartsAt DateTime
+  newEndsAt   DateTime
+  createdAt   DateTime  @default(now())
+  seenAt      DateTime?
+
+  @@index([seenAt])
 }
