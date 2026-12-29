@@ -1,8 +1,11 @@
+import { randomBytes } from "node:crypto";
 import cors from "@fastify/cors";
+import { serveWeb, stripApiPrefix } from "./web";
 import Fastify, { type FastifyInstance } from "fastify";
 import type {
   BusinessRules,
   ChangeShiftInput,
+  CoworkerShift,
   EmployeeSnapshot,
   MonthSchedule,
   NewShiftsInput,
@@ -18,11 +21,14 @@ import type {
   WorkplaceInput,
 } from "@turnos/contract";
 import { addDays, canDeclarePresence, checkGeofence, localDateKey, monthGridDates, overlapsAny, presenceIds, shiftInstants } from "@turnos/core";
-import { requireRole } from "./auth";
+import { hashToken, requireRole } from "./auth";
+import { pinMatches } from "./pin";
 import { currentMonth, monthRange, tzOffsetMinutes } from "./period";
 import type { AuthUser, BusinessRow, Range, Store } from "./store";
 
 export interface AppOptions {
+  /** Carpeta de la web compilada; si está, la API también sirve la app. */
+  webDir?: string;
   store: Store;
   /** Origen de apps/web para CORS. */
   webOrigin?: string | string[];
@@ -85,6 +91,20 @@ const shiftsBody = {
   },
 } as const;
 
+const loginBody = {
+  type: "object",
+  required: ["name", "pin"],
+  additionalProperties: false,
+  properties: {
+    name: { type: "string", minLength: 1, maxLength: 60 },
+    pin: { type: "string", pattern: "^\\d{4,6}$" },
+  },
+} as const;
+
+const SESSION_MS = 12 * 3600_000;
+const MAX_FAILS = 5;
+const LOCK_MS = 15 * 60_000;
+
 const changeShiftBody = {
   type: "object",
   required: ["startMin", "endMin"],
@@ -123,14 +143,19 @@ const publishBody = {
  * API fina: autentica, valida, lee/guarda. No calcula horas; eso lo hace el cliente con @turnos/core
  * sobre los mismos datos, así dueño y empleado ven lo mismo.
  */
-export function buildApp({ store, webOrigin = "http://localhost:5173", now = Date.now, logger = false }: AppOptions) {
+export function buildApp({ store, webOrigin = "http://localhost:5173", now = Date.now, logger = false, webDir }: AppOptions) {
   // removeAdditional: false -> un campo desconocido es 400, no se descarta en silencio.
-  const app: FastifyInstance = Fastify({ logger, ajv: { customOptions: { removeAdditional: false } } });
+  const app: FastifyInstance = Fastify({
+    logger,
+    ajv: { customOptions: { removeAdditional: false } },
+    rewriteUrl: (req) => (webDir ? stripApiPrefix(req.url ?? "/") : (req.url ?? "/")),
+  });
+  if (webDir) serveWeb(app, webDir);
   app.register(cors, { origin: webOrigin, methods: ["GET", "POST", "PUT", "PATCH", "DELETE"] });
   app.decorateRequest("user", null);
 
-  const anyUser = requireRole(store, ["OWNER", "MANAGER", "EMPLOYEE"]);
-  const managers = requireRole(store, ["OWNER", "MANAGER"]);
+  const anyUser = requireRole(store, ["OWNER", "MANAGER", "EMPLOYEE"], now);
+  const managers = requireRole(store, ["OWNER", "MANAGER"], now);
 
   async function businessOf(user: AuthUser): Promise<{ business: BusinessRow; offset: number }> {
     const business = await store.getBusiness(user.businessId);
@@ -177,6 +202,19 @@ export function buildApp({ store, webOrigin = "http://localhost:5173", now = Dat
     return { month: m, business: rules(business, offset, holidays), employees, punches, planned, workplaces, daysOff };
   }
 
+  /** Quiénes coinciden en horario conmigo. No se mandan turnos que no se crucen con los míos. */
+  async function coworkersOf(user: AuthUser, mine: Snapshot): Promise<CoworkerShift[]> {
+    const { offset } = await businessOf(user);
+    const [all, people] = await Promise.all([
+      store.listPublishedShifts(user.businessId, monthRange(mine.month, offset)),
+      store.listActiveUsers(user.businessId),
+    ]);
+    const names = new Map(people.map((p) => [p.id, p.name]));
+    return all
+      .filter((s) => s.employeeId !== user.id && names.has(s.employeeId) && overlapsAny(s, mine.planned))
+      .map((s) => ({ employeeId: s.employeeId, name: names.get(s.employeeId)!, start: s.start, end: s.end }));
+  }
+
   /**
    * Resultado de la geovalla para una marca. null si el comercio no tiene local configurado.
    * Las coordenadas se usan acá y se descartan: no llegan al store.
@@ -190,12 +228,42 @@ export function buildApp({ store, webOrigin = "http://localhost:5173", now = Dat
 
   app.get("/health", async () => ({ ok: true }));
 
+  // ---------- Ingreso de Staff con nombre y PIN ----------
+
+  /** Intentos fallidos por nombre. En memoria: alcanza para un solo servidor. */
+  const fails = new Map<string, { count: number; until: number }>();
+
+  app.post<{ Body: { name: string; pin: string } }>("/login", { schema: { body: loginBody } }, async (req, reply) => {
+    const name = req.body.name.trim();
+    const key = name.toLowerCase();
+    const prev = fails.get(key);
+    if (prev && prev.count >= MAX_FAILS && prev.until > now()) {
+      return reply.code(429).send({ error: "Demasiados intentos. Esperá 15 minutos." });
+    }
+    const staff = (await store.findStaffByName(name)).find((u) => pinMatches(req.body.pin, u.pinHash));
+    if (!staff) {
+      const count = prev && prev.until > now() ? prev.count + 1 : 1;
+      fails.set(key, { count, until: now() + LOCK_MS });
+      return reply.code(401).send({ error: "Nombre o PIN incorrectos" });
+    }
+    fails.delete(key);
+    const token = randomBytes(24).toString("base64url");
+    await store.createSession(staff.id, hashToken(token), now() + SESSION_MS);
+    return { token };
+  });
+
+  app.post("/logout", { preHandler: anyUser }, async (req) => {
+    await store.deleteSession(hashToken(req.headers.authorization!.slice("Bearer ".length)));
+    return { ok: true };
+  });
+
   app.get<{ Querystring: { month?: string } }>(
     "/me/snapshot",
     { schema: { querystring: monthQuery }, preHandler: anyUser },
     async (req): Promise<EmployeeSnapshot> => {
       const user = req.user!;
-      return { ...(await snapshot(user, req.query.month, true)), me: { id: user.id, name: user.name } };
+      const mine = await snapshot(user, req.query.month, true);
+      return { ...mine, me: { id: user.id, name: user.name }, coworkers: await coworkersOf(user, mine) };
     },
   );
 

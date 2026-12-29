@@ -2,7 +2,7 @@
  * Recuerda en este dispositivo el enlace personal con el que se entró, para mostrar "Entrar" en el inicio.
  * El enlace funciona como una contraseña: usarlo solo en un dispositivo propio.
  */
-export type LinkRole = "staff" | "admin";
+export type LinkRole = "admin";
 
 const key = (role: LinkRole) => `turnos.enlace.${role}`;
 

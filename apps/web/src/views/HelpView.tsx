@@ -37,10 +37,8 @@ export function HelpView() {
         <ol className="steps">
           <li>
             <div>
-              <h3>Entrá con tu enlace</h3>
-              <p className="muted">
-                El dueño te manda por WhatsApp un enlace personal. No hace falta usuario ni contraseña. No lo compartas:
-                es solo tuyo.
+              <h3>Entrá con tu nombre y PIN</h3>
+              <p className="muted">Tocá <strong>Entrar</strong> en Staff y escribí tu nombre y el PIN que te dio Admin. No lo compartas. Al terminar, tocá <strong>Salir</strong>.
               </p>
             </div>
           </li>

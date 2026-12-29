@@ -71,8 +71,17 @@ export interface Snapshot {
   daysOff: DayOff[];
 }
 
+/** Turno de otra persona que se cruza con uno mío: solo nombre y horario. */
+export interface CoworkerShift {
+  employeeId: string;
+  name: string;
+  start: number;
+  end: number;
+}
+
 export interface EmployeeSnapshot extends Snapshot {
   me: Employee;
+  coworkers?: CoworkerShift[];
 }
 
 /**

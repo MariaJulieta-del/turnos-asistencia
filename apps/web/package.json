@@ -6,6 +6,7 @@
   "description": "PWA del dueño y del empleado: grilla, fichaje con cola offline y registro de horas compartido.",
   "scripts": {
     "dev": "vite",
+    "dev:celu": "vite --host --strictPort",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json"

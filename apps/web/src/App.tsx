@@ -5,17 +5,12 @@ import { DEMO_EMPLOYEES, DEMO_MAIN_EMPLOYEE } from "./demo";
 import { DEMO_MODE } from "./lib/api";
 import { savedLink } from "./lib/savedLink";
 import { EmployeeView } from "./views/EmployeeView";
+import { LoginView } from "./views/LoginView";
 import { HelpView } from "./views/HelpView";
 import { OwnerView } from "./views/OwnerView";
 
-/** Solo en desarrollo local (.env.local): en una publicación nunca se incluyen enlaces en la app. */
-function devToken(value: string | undefined): string | null {
-  return import.meta.env.DEV && value ? value : null;
-}
-
 function Home() {
-  const staff = DEMO_MODE ? null : (savedLink("staff") ?? devToken(import.meta.env.VITE_DEV_STAFF_TOKEN));
-  const admin = DEMO_MODE ? null : (savedLink("admin") ?? devToken(import.meta.env.VITE_DEV_ADMIN_TOKEN));
+  const admin = DEMO_MODE ? null : savedLink("admin");
   const ownerHref = "/dueno";
   return (
     <AppShell>
@@ -38,11 +33,11 @@ function Home() {
           </span>
           <h2 id="role-emp">Staff</h2>
           <p className="muted">
-            Entrás con el enlace personal que te manda Admin. Ahí marcás entrada y salida, ves tus turnos y tus horas.
+            Entrás con tu nombre y el PIN que te da Admin. Ahí marcás entrada y salida, ves tus turnos y tus horas.
           </p>
-          {staff && (
+          {!DEMO_MODE && (
             <div className="actions">
-              <Link to={`/e/${staff}`} className="btn primary card-link">
+              <Link to="/ingresar" className="btn primary card-link">
                 Entrar
               </Link>
             </div>
@@ -106,6 +101,7 @@ export function App() {
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/ayuda" element={<HelpView />} />
+        <Route path="/ingresar" element={<LoginView />} />
         <Route path="/dueno/:token?" element={<OwnerView />} />
         {/* Enlace personal del empleado (sin contraseña). */}
         <Route path="/e/:token" element={<EmployeeView />} />

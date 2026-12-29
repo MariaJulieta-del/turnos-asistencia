@@ -42,7 +42,11 @@ export type InsertResult = "created" | "duplicate" | "conflict";
 
 export interface Store {
   /** Usuario activo dueño del token (guardado hasheado). */
-  findUserByTokenHash(hash: string): Promise<AuthUser | null>;
+  findUserByTokenHash(hash: string, at: number): Promise<AuthUser | null>;
+  /** Staff activo con PIN y ese nombre (sin distinguir mayúsculas). */
+  findStaffByName(name: string): Promise<{ id: string; pinHash: string }[]>;
+  createSession(userId: string, tokenHash: string, expiresAt: number): Promise<void>;
+  deleteSession(tokenHash: string): Promise<void>;
   getBusiness(id: string): Promise<BusinessRow | null>;
   /** Fechas "YYYY-MM-DD" de feriados del mes "YYYY-MM". */
   listHolidays(businessId: string, month: string): Promise<string[]>;

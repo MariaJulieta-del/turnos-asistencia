@@ -5,7 +5,8 @@ import type { AuthUser, BusinessRow, InsertResult, Range, Store } from "./store"
 
 export interface MemoryData {
   businesses: BusinessRow[];
-  users: (AuthUser & { tokenHash?: string; active: boolean })[];
+  users: (AuthUser & { tokenHash?: string; pinHash?: string; active: boolean })[];
+  sessions?: { tokenHash: string; userId: string; expiresAt: number }[];
   holidays: { businessId: string; date: string }[];
   templates: (ShiftTemplate & { businessId: string })[];
   workplaces: (Workplace & { businessId: string })[];
@@ -24,10 +25,25 @@ export function memoryStore(data: MemoryData): Store & { data: MemoryData } {
 
   const changes = (data.shiftChanges ??= []);
 
+  const sessions = (data.sessions ??= []);
+
   return {
     data,
-    async findUserByTokenHash(hash) {
-      const u = data.users.find((x) => x.tokenHash === hash && x.active);
+    async findStaffByName(name) {
+      return data.users
+        .filter((u) => u.active && u.role === "EMPLOYEE" && u.pinHash && u.name.toLowerCase() === name.toLowerCase())
+        .map((u) => ({ id: u.id, pinHash: u.pinHash! }));
+    },
+    async createSession(userId, tokenHash, expiresAt) {
+      sessions.push({ tokenHash, userId, expiresAt });
+    },
+    async deleteSession(tokenHash) {
+      const i = sessions.findIndex((s) => s.tokenHash === tokenHash);
+      if (i >= 0) sessions.splice(i, 1);
+    },
+    async findUserByTokenHash(hash, at) {
+      const session = sessions.find((s) => s.tokenHash === hash && s.expiresAt > at);
+      const u = data.users.find((x) => (x.tokenHash === hash || x.id === session?.userId) && x.active);
       return u ? { id: u.id, businessId: u.businessId, name: u.name, role: u.role } : null;
     },
     async getBusiness(id) {

@@ -86,6 +86,9 @@ model User {
   active      Boolean  @default(true)
   // Token de acceso por enlace mágico (se guarda hasheado). Sin contraseñas para empleados.
   accessTokenHash String? @unique
+  // PIN de Staff (scrypt con sal). Solo para EMPLOYEE.
+  pinHash     String?
+  sessions    Session[]
   createdAt   DateTime @default(now())
 
   shifts      Shift[]
@@ -208,4 +211,12 @@ model ShiftChange {
   seenAt      DateTime?
 
   @@index([seenAt])
+}
+
+// Sesión abierta con nombre y PIN. Vence sola.
+model Session {
+  tokenHash String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
 }

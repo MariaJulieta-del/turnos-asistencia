@@ -1,20 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
-import { CheckCircle2, CloudOff, LogIn, LogOut, MapPin } from "lucide-react";
+import { ChevronLeft, ChevronRight, CheckCircle2, CloudOff, LogIn, LogOut, MapPin } from "lucide-react";
 import type { PunchInput } from "@turnos/contract";
-import { checkGeofence, localDateKey, monthGridDates, type Punch } from "@turnos/core";
+import { checkGeofence, localDateKey, addMonths, monthGridDates, type Punch } from "@turnos/core";
 import { AppShell } from "../components/AppShell";
 import { DayDetail } from "../components/DayDetail";
 import { FirstVisitTip } from "../components/FirstVisitTip";
 import { Modal } from "../components/Modal";
 import { ChangeShiftForm } from "../components/ChangeShiftForm";
+import { Coworkers } from "../components/Coworkers";
 import { ScheduleTimeline } from "../components/ScheduleTimeline";
 import { dayStatus, type DayStatus } from "../lib/dayStatus";
 import { useNow } from "../lib/useNow";
 import { MonthCalendar } from "../components/MonthCalendar";
 import { TimesheetView } from "../components/TimesheetView";
 import { buildCalendar, colorIndex } from "../lib/calendar";
-import { DEMO_MODE, changeShift, declarePresence, fetchEmployeeSnapshot, sendPunch, type EmployeeSnapshot } from "../lib/api";
+import { DEMO_MODE, changeShift, declarePresence, fetchEmployeeSnapshot, logout, sendPunch, type EmployeeSnapshot } from "../lib/api";
 import {
   formatDateKey,
   formatDistance,
@@ -26,7 +27,6 @@ import {
 } from "../lib/format";
 import { POSITION_ERROR_TEXT, currentPosition, getConsent, setConsent, type GeoConsent } from "../lib/geo";
 import { punchQueue } from "../lib/localQueue";
-import { saveLink } from "../lib/savedLink";
 import { newPunch } from "../lib/punchQueue";
 import { buildTimesheet, lastPunch, nextPunchType } from "../lib/timesheet";
 import { canDeclarePresence, presenceIds } from "@turnos/core";
@@ -47,6 +47,9 @@ export function EmployeeView() {
   /** Marca esperando que el empleado elija si comparte la ubicación (primera vez), o "settings" para cambiarlo. */
   const [consentFor, setConsentFor] = useState<Punch | "settings" | null>(null);
   const hasData = useRef(false);
+  /** Otro mes que se está mirando (null = el actual). El fichaje siempre usa el actual. */
+  const [viewMonth, setViewMonth] = useState<string | null>(null);
+  const [other, setOther] = useState<EmployeeSnapshot | null>(null);
   /** Turno que se está cambiando. */
   const [editing, setEditing] = useState<EmployeeSnapshot["planned"][number] | null>(null);
   // Se actualiza sola: el horario de hoy muestra en vivo cuánto falta para entrar o salir.
@@ -61,13 +64,13 @@ export function EmployeeView() {
     try {
       setData(await fetchEmployeeSnapshot(token));
       hasData.current = true;
-      saveLink("staff", token);
+      if (viewMonth) setOther(await fetchEmployeeSnapshot(token, viewMonth));
     } catch (e) {
       // Sin señal se sigue mostrando lo último que se cargó.
       if (!hasData.current) setError((e as Error).message);
     }
     setPending(await punchQueue.pending());
-  }, [token]);
+  }, [token, viewMonth]);
 
   useEffect(() => {
     void sync();
@@ -96,6 +99,10 @@ export function EmployeeView() {
   }
 
   const { me, business, planned } = data;
+  // Mientras llega el mes pedido se sigue mostrando el actual.
+  const view = viewMonth && other?.month === viewMonth ? other : data;
+  const viewPunches = view === data ? punches : view.punches;
+  const viewShifts = view.planned.filter((s) => s.employeeId === me.id).sort((a, b) => a.start - b.start);
   const tz = business.tzOffsetMinutes;
   const today = localDateKey(now, tz);
   const next = nextPunchType(punches, me.id);
@@ -115,19 +122,26 @@ export function EmployeeView() {
     .sort()[0];
 
   // Calendario: los turnos que ve el empleado ya están publicados.
-  const gridDates = monthGridDates(data.month);
+  const gridDates = monthGridDates(view.month);
   const employeeMap = new Map([[me.id, me]]);
   const colors = colorIndex([me]);
   const calendar = buildCalendar(
     [me],
-    planned.map((s) => ({ ...s, status: "PUBLISHED" as const })),
-    punches,
-    business,
+    view.planned.map((s) => ({ ...s, status: "PUBLISHED" as const })),
+    viewPunches,
+    view.business,
     now,
-    data.daysOff,
+    view.daysOff,
   );
-  const selectedDay = selected && gridDates.includes(selected) ? selected : today;
+  const selectedDay =
+    selected && gridDates.includes(selected) ? selected : today.startsWith(view.month) ? today : `${view.month}-01`;
   const gridIndex = gridDates.indexOf(selectedDay);
+
+  function goMonth(step: number) {
+    const month = addMonths(view.month, step);
+    setSelected(null);
+    setViewMonth(month === data!.month ? null : month);
+  }
 
   const workplaces = data.workplaces;
   const checksLocation = workplaces.length > 0;
@@ -192,8 +206,8 @@ export function EmployeeView() {
         ? `las ${formatTime(last.at, tz)}`
         : "";
 
-  const punchTimes = punches.filter((p) => p.employeeId === me.id).map((p) => p.at);
-  const isPresent = (id: string) => punches.some((p) => p.id === presenceIds(id).in);
+  const punchTimes = [...punches, ...viewPunches].filter((p) => p.employeeId === me.id).map((p) => p.at);
+  const isPresent = (id: string) => [...punches, ...viewPunches].some((p) => p.id === presenceIds(id).in);
   async function present(shifts: typeof mine) {
     try {
       for (const s of shifts) await declarePresence(token, s.id);
@@ -222,13 +236,25 @@ export function EmployeeView() {
       </>
     ) : undefined;
   };
-  const selectedShifts = mine.filter((s) => localDateKey(s.start, tz) === selectedDay);
+  const selectedShifts = viewShifts.filter((s) => localDateKey(s.start, tz) === selectedDay);
 
   return (
     <AppShell helpHref={HELP}>
       <header className="page-head">
         <h1>Hola, {me.name.split(" ")[0]}</h1>
         <p className="muted">{formatLongDate(today)}</p>
+        {!DEMO_MODE && (
+          <button
+            type="button"
+            className="link-btn"
+            onClick={async () => {
+              await logout(token).catch(() => {});
+              window.location.assign(import.meta.env.BASE_URL);
+            }}
+          >
+            Salir
+          </button>
+        )}
       </header>
 
       <FirstVisitTip id="empleado" title="¿Primera vez? Así se usa" helpHref={HELP}>
@@ -255,6 +281,7 @@ export function EmployeeView() {
             <h3 className="body-title">Tu horario de hoy</h3>
             <NowBanner status={dayStatus(todayShifts, now)} tz={tz} />
             <ScheduleTimeline shifts={todayShifts} tz={tz} now={now} />
+            <Coworkers mine={todayShifts} others={data.coworkers ?? []} tz={tz} />
             <div className="actions">{changeButtons(todayShifts)}</div>
           </div>
         ) : (
@@ -344,7 +371,17 @@ export function EmployeeView() {
       <section className="stack" aria-labelledby="cal-title">
         <div className="section-title">
           <h2 id="cal-title">Mi calendario</h2>
-          <span className="muted small cap">{formatMonth(data.month)}</span>
+        </div>
+        <div className="actions">
+          <button type="button" className="btn icon-btn" aria-label="Mes anterior" onClick={() => goMonth(-1)}>
+            <ChevronLeft size={20} aria-hidden="true" />
+          </button>
+          <strong className="cap" aria-live="polite">
+            {formatMonth(view.month)}
+          </strong>
+          <button type="button" className="btn icon-btn" aria-label="Mes siguiente" onClick={() => goMonth(1)}>
+            <ChevronRight size={20} aria-hidden="true" />
+          </button>
         </div>
         {(nextDay || nextOff) && (
           <p className="muted small">
@@ -365,11 +402,11 @@ export function EmployeeView() {
           </p>
         )}
         <MonthCalendar
-          month={data.month}
+          month={view.month}
           dates={gridDates}
           today={today}
           tz={tz}
-          holidays={business.holidays}
+          holidays={view.business.holidays}
           days={calendar}
           employees={employeeMap}
           colors={colors}
@@ -388,11 +425,12 @@ export function EmployeeView() {
             <span className="cal-extra static">+2h</span> Horas extra
           </span>
         </p>
+        <Coworkers mine={selectedShifts} others={view.coworkers ?? []} tz={tz} />
         <DayDetail
           date={selectedDay}
           today={today}
           tz={tz}
-          isHoliday={business.holidays.includes(selectedDay)}
+          isHoliday={view.business.holidays.includes(selectedDay)}
           entries={calendar.get(selectedDay) ?? []}
           employees={employeeMap}
           colors={colors}
@@ -407,11 +445,11 @@ export function EmployeeView() {
       <section className="stack" aria-labelledby="month-title">
         <h2 id="month-title">Mi mes</h2>
         <TimesheetView
-          sheet={sheet}
-          planned={planned}
+          sheet={view === data ? sheet : buildTimesheet(me.id, viewPunches, view.planned, view.business, now)}
+          planned={view.planned}
           tzOffsetMinutes={tz}
           audience="employee"
-          periodLabel={formatMonth(data.month)}
+          periodLabel={formatMonth(view.month)}
         />
       </section>
     </AppShell>

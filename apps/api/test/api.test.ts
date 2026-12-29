@@ -4,6 +4,7 @@ import { buildApp } from "../src/app";
 import { memoryStore } from "../src/memoryStore";
 import { monthRange, tzOffsetMinutes } from "../src/period";
 import { demoData } from "../src/seed";
+import { hashPin } from "../src/pin";
 
 const NOW = Date.UTC(2026, 9, 30, 15, 0); // 30/10/2026 12:00 en Argentina
 
@@ -340,5 +341,49 @@ describe("presente", () => {
     const list = (await call("GET", "/owner/changes", "dueno")).json().changes;
     expect(list).toHaveLength(1);
     expect(list[0].kind).toBe("PRESENT");
+  });
+});
+
+describe("ingreso con nombre y PIN", () => {
+  function scenario() {
+    const s = setup();
+    s.store.data.users.find((u) => u.id === "e1")!.pinHash = hashPin("4821");
+    const login = (name: string, pin: string) => s.app.inject({ method: "POST", url: "/login", payload: { name, pin } });
+    return { ...s, login };
+  }
+
+  it("entra, ve sus datos y al salir la sesión deja de servir", async () => {
+    const { login, get, app } = scenario();
+    const res = await login("ana lópez", "4821");
+    expect(res.statusCode).toBe(200);
+    const { token } = res.json<{ token: string }>();
+    expect((await get("/me/snapshot", token)).statusCode).toBe(200);
+    expect((await get("/owner/snapshot", token)).statusCode).toBe(403);
+    await app.inject({ method: "POST", url: "/logout", headers: { authorization: `Bearer ${token}` } });
+    expect((await get("/me/snapshot", token)).statusCode).toBe(401);
+  });
+
+  it("bloquea después de 5 intentos fallidos", async () => {
+    const { login } = scenario();
+    for (let i = 0; i < 5; i++) expect((await login("Ana López", "0000")).statusCode).toBe(401);
+    expect((await login("Ana López", "4821")).statusCode).toBe(429);
+  });
+});
+
+describe("con quién comparto turno", () => {
+  it("manda solo los turnos que se cruzan con los míos", async () => {
+    const { app, get } = setup();
+    const call = (url: string, payload: object) =>
+      app.inject({ method: "POST", url, payload, headers: { authorization: "Bearer dueno" } });
+    const shift = (employeeId: string, date: string, startMin: number, endMin: number) =>
+      call("/owner/shifts", { employeeId, dates: [date], segments: [{ startMin, endMin }] });
+    await shift("e1", "2026-11-10", 540, 780);
+    await shift("e2", "2026-11-10", 720, 900);
+    await shift("e2", "2026-11-11", 540, 780);
+    await call("/owner/schedule/publish", { from: "2026-11-10", to: "2026-11-11" });
+    const s = (await get("/me/snapshot?month=2026-11", "ana")).json<EmployeeSnapshot>();
+    expect(s.coworkers).toHaveLength(1);
+    expect(s.coworkers![0]!.employeeId).toBe("e2");
+    expect(s.planned.every((p) => p.employeeId === "e1")).toBe(true);
   });
 });

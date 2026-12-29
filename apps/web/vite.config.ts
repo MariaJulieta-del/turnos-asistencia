@@ -10,6 +10,10 @@ const base = process.env.BASE_PATH ?? "/";
 
 export default defineConfig({
   base,
+  // En desarrollo la API se ve en el mismo origen: así funciona igual desde la compu y desde el celular.
+  server: {
+    proxy: { "/api": { target: "http://localhost:3000", rewrite: (path) => path.replace(/^\/api/, "") } },
+  },
   plugins: [
     react(),
     VitePWA({

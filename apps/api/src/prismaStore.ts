@@ -5,9 +5,28 @@ import type { InsertResult, Store } from "./store";
 /** Store sobre packages/db (Prisma + PostgreSQL). */
 export function prismaStore(db: PrismaClient): Store {
   return {
-    async findUserByTokenHash(hash) {
+    async findStaffByName(name) {
+      const rows = await db.user.findMany({
+        where: { active: true, role: "EMPLOYEE", pinHash: { not: null }, name: { equals: name, mode: "insensitive" } },
+        select: { id: true, pinHash: true },
+      });
+      return rows.map((r) => ({ id: r.id, pinHash: r.pinHash! }));
+    },
+
+    async createSession(userId, tokenHash, expiresAt) {
+      await db.session.create({ data: { userId, tokenHash, expiresAt: new Date(expiresAt) } });
+    },
+
+    async deleteSession(tokenHash) {
+      await db.session.deleteMany({ where: { tokenHash } });
+    },
+
+    async findUserByTokenHash(hash, at) {
       const u = await db.user.findFirst({
-        where: { accessTokenHash: hash, active: true },
+        where: {
+          active: true,
+          OR: [{ accessTokenHash: hash }, { sessions: { some: { tokenHash: hash, expiresAt: { gt: new Date(at) } } } }],
+        },
         select: { id: true, businessId: true, name: true, role: true },
       });
       return u;

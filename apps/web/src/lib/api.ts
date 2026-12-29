@@ -47,9 +47,9 @@ async function request<T>(path: string, token: string, init: RequestInit = {}): 
 }
 
 /** El empleado ve solo lo suyo: reglas del comercio, sus marcas y sus turnos publicados. */
-export async function fetchEmployeeSnapshot(token: string): Promise<EmployeeSnapshot> {
-  if (!DEMO_MODE) return request("/me/snapshot", token);
-  const snap = demoSnapshot();
+export async function fetchEmployeeSnapshot(token: string, month?: string): Promise<EmployeeSnapshot> {
+  if (!DEMO_MODE) return request(month ? `/me/snapshot?month=${month}` : "/me/snapshot", token);
+  const snap = demoSnapshot(month);
   const me = snap.employees.find((e) => e.id === DEMO_TOKENS[token]);
   if (!me) throw new Error("Este enlace no es válido. Pedile al dueño que te lo vuelva a mandar.");
   return { ...snap, me };
@@ -120,4 +120,19 @@ export async function markShiftChangesSeen(token: string, ids: string[]): Promis
 
 export async function declarePresence(token: string, shiftId: string): Promise<void> {
   await request(`/me/shifts/${shiftId}/presence`, token, { method: "POST" });
+}
+
+export async function login(name: string, pin: string): Promise<string> {
+  const res = await fetch(`${BASE}/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, pin }),
+  });
+  const body = (await res.json().catch(() => null)) as { token?: string; error?: string } | null;
+  if (!res.ok || !body?.token) throw new Error(body?.error ?? `Error ${res.status}`);
+  return body.token;
+}
+
+export async function logout(token: string): Promise<void> {
+  await request("/logout", token, { method: "POST" });
 }

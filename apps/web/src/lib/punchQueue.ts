@@ -11,12 +11,17 @@ export interface QueueStore {
   save(punches: PunchInput[]): Promise<void>;
 }
 
+/** crypto.randomUUID solo existe en https o localhost: en la red local (http) hace falta otra forma. */
+function randomId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 /** Crea una marca con su clientEventId. El servidor deduplica por ese id, así reenviar nunca duplica. */
 export function newPunch(
   employeeId: string,
   type: PunchType,
   at: number = Date.now(),
-  makeId: () => string = () => crypto.randomUUID(),
+  makeId: () => string = randomId,
 ): Punch {
   return { id: makeId(), employeeId, type, at };
 }
