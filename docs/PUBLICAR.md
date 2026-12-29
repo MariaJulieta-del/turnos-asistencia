@@ -4,7 +4,7 @@ Un solo servicio de Render sirve la app y la API (`/api`). La base vive en Supab
 
 ## Base (Supabase)
 
-Crear un proyecto y copiar la cadena de conexión **Session pooler** (la directa es solo IPv6).
+Crear un proyecto **con la «Data API» desactivada** (la app no la usa y, sin reglas por fila, expondría las tablas) y copiar la cadena de conexión **Session pooler** (la directa es solo IPv6).
 Agregarle `?sslmode=require`.
 
 ## Servicio (Render → New → Web Service)
